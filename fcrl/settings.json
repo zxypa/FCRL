@@ -1,0 +1,182 @@
+{
+  "E01": {
+    "dataset": "solar",
+    "model": "GRU",
+    "run": "logs/base/solar/rnn/2025-07-16/17-55-58",
+    "warm": 3900,
+    "start": 5100,
+    "steps": 600,
+    "reservoir": {
+      "hidden": 512,
+      "leak": 0.75,
+      "sr": 0.9,
+      "in_scale": 0.7,
+      "density": 0.2
+    }
+  },
+  "E02": {
+    "dataset": "solar",
+    "model": "ARIMA",
+    "run": "logs/base/solar/arima/2025-07-27/14-47-17",
+    "warm": 1500,
+    "start": 2700,
+    "steps": 600,
+    "reservoir": {
+      "hidden": 512,
+      "leak": 0.8,
+      "sr": 1,
+      "in_scale": 0.2,
+      "density": 0.2
+    }
+  },
+  "E03": {
+    "dataset": "solar",
+    "model": "Transformer",
+    "run": "logs/base/solar/transformer/2025-07-22/16-22-57",
+    "warm": 5522,
+    "start": 6722,
+    "steps": 400,
+    "reservoir": {
+      "hidden": 512,
+      "leak": 0.8,
+      "sr": 0.9,
+      "in_scale": 0.4,
+      "density": 0.2
+    }
+  },
+  "E04": {
+    "dataset": "beijing",
+    "model": "GRU",
+    "run": "logs/base/beijing/rnn/2025-07-16/17-50-09",
+    "warm": 3200,
+    "start": 4400,
+    "steps": 600,
+    "reservoir": {
+      "hidden": 512,
+      "leak": 0.95,
+      "sr": 1.3,
+      "in_scale": 0.25,
+      "density": 0.2
+    }
+  },
+  "E05": {
+    "dataset": "beijing",
+    "model": "ARIMA",
+    "run": "logs/base/beijing/arima/2025-07-24/04-12-06",
+    "warm": 3800,
+    "start": 5000,
+    "steps": 600,
+    "reservoir": {
+      "hidden": 512,
+      "leak": 0.65,
+      "sr": 1.45,
+      "in_scale": 0.75,
+      "density": 0.2
+    }
+  },
+  "E06": {
+    "dataset": "beijing",
+    "model": "Transformer",
+    "run": "logs/base/beijing/transformer/2025-07-22/16-19-56",
+    "warm": 8045,
+    "start": 9245,
+    "steps": 400,
+    "reservoir": {
+      "hidden": 512,
+      "leak": 0.8,
+      "sr": 1.0,
+      "in_scale": 0.25,
+      "density": 0.2
+    }
+  },
+  "E07": {
+    "dataset": "exchange",
+    "model": "GRU",
+    "run": "logs/base/exchange/rnn/2025-08-25/14-38-06",
+    "warm": 1000,
+    "start": 1000,
+    "steps": 556,
+    "reservoir": {
+      "hidden": 512,
+      "leak": 0.8,
+      "sr": 0.95,
+      "in_scale": 0.5,
+      "density": 0.2
+    }
+  },
+  "E08": {
+    "dataset": "exchange",
+    "model": "ARIMA",
+    "run": "logs/base/exchange/arima/2025-08-25/14-42-35",
+    "warm": 1000,
+    "start": 1000,
+    "steps": 556,
+    "reservoir": {
+      "hidden": 512,
+      "leak": 0.8,
+      "sr": 0.95,
+      "in_scale": 0.5,
+      "density": 0.2
+    }
+  },
+  "E09": {
+    "dataset": "exchange",
+    "model": "Transformer",
+    "run": "logs/base/exchange/transformer/2025-08-25/14-40-48",
+    "warm": 1000,
+    "start": 1000,
+    "steps": 556,
+    "reservoir": {
+      "hidden": 512,
+      "leak": 0.8,
+      "sr": 0.99,
+      "in_scale": 0.5,
+      "density": 0.2
+    }
+  },
+  "E10": {
+    "dataset": "elec",
+    "model": "GRU",
+    "run": "logs/base/elec/rnn/2025-09-01/11-44-56",
+    "warm": 1000,
+    "start": 3000,
+    "steps": 1000,
+    "reservoir": {
+      "hidden": 512,
+      "leak": 0.8,
+      "sr": 0.95,
+      "in_scale": 0.25,
+      "density": 0.2
+    }
+  },
+  "E11": {
+    "dataset": "elec",
+    "model": "ARIMA",
+    "run": "logs/base/elec/arima/2025-09-01/11-57-39",
+    "warm": 1000,
+    "start": 3000,
+    "steps": 1000,
+    "reservoir": {
+      "hidden": 512,
+      "leak": 0.8,
+      "sr": 0.95,
+      "in_scale": 0.25,
+      "density": 0.2
+    }
+  },
+  "E12": {
+    "dataset": "elec",
+    "model": "Transformer",
+    "run": "logs/base/elec/transformer/2025-09-01/11-54-31",
+    "warm": 3000,
+    "start": 5000,
+    "steps": 1000,
+    "reservoir": {
+      "hidden": 512,
+      "leak": 0.8,
+      "sr": 0.99,
+      "in_scale": 0.25,
+      "density": 0.2
+    }
+  }
+}
