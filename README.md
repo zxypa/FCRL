@@ -2,12 +2,6 @@
 
 **Feedback-Guided Center and Scale Risk Learning for Time-Series Prediction Intervals**
 
-Xiangyuan Zhu, Xin Peng, Xuchong Liu, Xin Su, Wei Zhao, Xianhong Wen  
-Correspondence: [Xin Su](mailto:hnpacv@163.com)
-
-FCRL constructs 90% prediction intervals around fixed one-step forecasts. It learns separate weights for the centers and half-widths of four residual intervals. The last observed level relative to the current median center provides a signed correction. Its magnitude and absolute errors at lags 1 and 24 inform the scale.
-
-Every 48 steps, FCRL fits a regularized Winkler objective on up to 320 completed steps pooled across nodes. The miss penalty is 20 and the ridge coefficient is 0.1. Both weight vectors start at (1/3, 1/3, 1/3, 0), with zero feedback coefficients. An unsuccessful optimization retains the last coefficients. Incomplete candidates fall back to retrieval. Each observation becomes available after its interval is issued.
 
 ## Quick start
 
@@ -77,15 +71,6 @@ The manuscript reports the lowest Winkler score in 11 of 12 settings. The table 
 | E11 | Elec | ARIMA | 1000 | 7.121929 | 89.50% | 5.070578 |
 | E12 | Elec | Transformer | 1000 | 6.824367 | 90.30% | 5.048795 |
 
-## Citation
-
-```bibtex
-@unpublished{zhu_fcrl,
-  title = {Feedback-Guided Center and Scale Risk Learning for Time-Series Prediction Intervals},
-  author = {Zhu, Xiangyuan and Peng, Xin and Liu, Xuchong and Su, Xin and Zhao, Wei and Wen, Xianhong},
-  note = {Manuscript}
-}
-```
 
 ## Third-party materials and licensing
 
