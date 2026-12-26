@@ -21,7 +21,7 @@ def reservoir_states(
     """Frozen ESN over the observed series, vectorised across nodes.
 
     series: (T, N). State at t uses series[0..t] only. ResCP's sampler uses
-    states of the input series, not of the residuals, so this leaks nothing.
+    states shifted by one row when querying the historical residual pool.
     """
     T, N = series.shape
     rng = np.random.default_rng(seed)
@@ -51,8 +51,8 @@ def _wquant(V: np.ndarray, w: np.ndarray, level) -> np.ndarray:
     return Vs[idx, np.arange(n)]
 
 
-def similarity_weights(state_pool, state_now, T):
-    a = state_pool / (np.linalg.norm(state_pool, axis=-1, keepdims=True) + 1e-12)
+def similarity_weights(a, state_now, T):
+    # The reference uses a per-node pool norm and a joint query norm.
     bn = state_now / (np.linalg.norm(state_now) + 1e-12)
     sim = np.einsum("bnd,nd->bn", a, bn)
     sim = np.nan_to_num(sim, nan=-1.0)
@@ -69,7 +69,7 @@ def rescp_interval(pool: np.ndarray, w: np.ndarray, b):
 
 
 class Cell:
-    def __init__(self, y, yhat, valid, cfg):
+    def __init__(self, y, yhat, valid, cfg, states=None, residuals=None):
         self.y, self.yhat, self.valid = y, yhat, valid
         self.r = np.where(
             valid,
@@ -77,7 +77,14 @@ class Cell:
             np.nan,
         )
         self.t1, self.N = y.shape
+        self.history = {}
         self.t0 = cfg["start"]
+        self.retrospective = states is not None
+        if self.retrospective:
+            # The archive stores the original residuals before float32 subtraction.
+            self.r = np.asfortranarray(np.where(valid, residuals, np.nan))
+            self._states = np.concatenate([states[:1], states[:-1]], axis=0)
+            return
         ref = y[: max(64, cfg["warm"])]
         z = np.nan_to_num(
             (y - np.nanmean(ref, axis=0)) / (np.nanstd(ref, axis=0) + 1e-9)
@@ -96,34 +103,44 @@ class Cell:
         return np.maximum(sc, 1e-9)
 
 
-def feats(c: Cell, s: int, sc: np.ndarray) -> np.ndarray:
-    """Full ex-ante feature matrix at origin s -> (N, 11). Targets < s only."""
-    r, y, N = c.r, c.y, c.N
-    z = np.zeros((N, NFEAT))
+def _mean_abs(x):
+    count = np.isfinite(x).sum(axis=0)
+    return np.nansum(np.abs(x), axis=0) / np.maximum(count, 1)
+
+
+def _history(c, s):
+    """Scale-independent features at s. The training prefix is reused at refits."""
+    if s not in c.history:
+        short = _mean_abs(c.r[max(0, s - 24):s])
+        long = _mean_abs(c.r[max(0, s - 160):s])
+        change = np.zeros(c.N)
+        if s >= 2:
+            sd = np.nanstd(c.y[max(0, s - 64):s], axis=0) + 1e-9
+            change = (c.y[s - 1] - c.y[s - 2]) / sd
+        c.history[s] = np.stack([short / (long + 1e-12), change], axis=-1)
+    return c.history[s]
+
+
+def features(c, times, sc):
+    """The row for s uses only lags of observations and residuals before s."""
+    N = c.N
+    z = np.zeros((len(times), N, NFEAT))
     for k in range(3):
-        idx = s - 1 - k
-        if idx >= 0:
-            z[:, k] = np.nan_to_num(r[idx] / sc)
-    if s >= 3:
-        z[:, 3] = np.nan_to_num((r[s - 1] - r[s - 2]) / sc)
-    z[:, 4] = np.abs(z[:, 0])
-    short = np.abs(r[max(0, s - 24) : s])
-    long_ = np.abs(r[max(0, s - 160) : s])
-    if s > 0:
-        z[:, 5] = np.nan_to_num(np.nanmean(short, 0) / (np.nanmean(long_, 0) + 1e-12))
-    if s >= 2:
-        ys = np.nanstd(y[max(0, s - 64) : s], axis=0) + 1e-9
-    if s >= 2:
-        z[:, 6] = np.nan_to_num((y[s - 1] - y[s - 2]) / ys)
-    z[:, 7] = np.sin(2 * np.pi * (s % 24) / 24.0)
-    z[:, 8] = np.cos(2 * np.pi * (s % 24) / 24.0)
-    if N > 1 and s >= 1:
-        rr = np.nan_to_num(r[s - 1] / sc)
-        xm = (rr.sum() - rr) / max(N - 1, 1)
-        z[:, 9] = xm
+        ok = times > k
+        z[ok, :, k] = np.nan_to_num(c.r[times[ok] - k - 1] / sc)
+    ok = times >= 3
+    z[ok, :, 3] = np.nan_to_num((c.r[times[ok] - 1] - c.r[times[ok] - 2]) / sc)
+    z[:, :, 4] = np.abs(z[:, :, 0])
+    z[:, :, 5:7] = np.stack([_history(c, int(t)) for t in times])
+    phase = 2 * np.pi * (times[:, None] % 24) / 24.0
+    z[:, :, 7], z[:, :, 8] = np.sin(phase), np.cos(phase)
+    if N > 1:
+        r = np.ascontiguousarray(z[:, :, 0])
+        mean = (r.sum(axis=1, keepdims=True) - r) / (N - 1)
+        z[:, :, 9] = mean
         if N > 2:
-            sq = (np.sum(rr**2) - rr**2) / max(N - 2, 1)
-            z[:, 10] = np.sqrt(np.maximum(sq - xm**2, 0.0))
+            sq = ((r**2).sum(axis=1, keepdims=True) - r**2) / (N - 2)
+            z[:, :, 10] = np.sqrt(np.maximum(sq - mean**2, 0.0))
     return np.clip(z, -8.0, 8.0)
 
 
@@ -174,7 +191,7 @@ class LinExpert:
     def predict(self, c: Cell, t: int):
         if self.beta is None:
             return None
-        X = feats(c, t, self.sc)[:, self.cols]
+        X = features(c, np.array([t]), self.sc)[0][:, self.cols]
         Z = np.column_stack([np.ones(c.N), X])
         ql = np.einsum("nf,nf->n", Z, self.beta[:, 0, :])
         qh = np.einsum("nf,nf->n", Z, self.beta[:, 1, :])
@@ -183,7 +200,7 @@ class LinExpert:
 
 
 class GBMExpert:
-    def __init__(self, cols: str, max_iter=60, leaves=15, lr=0.1, min_leaf=40):
+    def __init__(self, cols: str, rng, max_iter=60, leaves=15, lr=0.1, min_leaf=40):
         self.cols = COLS[cols]
         self.kw = dict(
             max_iter=max_iter,
@@ -191,6 +208,7 @@ class GBMExpert:
             learning_rate=lr,
             min_samples_leaf=min_leaf,
             early_stopping=False,
+            random_state=rng,
         )
         self.models = None
         self.sc = None
@@ -219,28 +237,26 @@ class GBMExpert:
     def predict(self, c: Cell, t: int):
         if self.models is None:
             return None
-        X = feats(c, t, self.sc)[:, self.cols]
+        X = features(c, np.array([t]), self.sc)[0][:, self.cols]
         ql = np.clip(self.models[0].predict(X), -25.0, 25.0)
         qh = np.clip(self.models[1].predict(X), -25.0, 25.0)
         return np.minimum(ql, -1e-9) * self.sc, np.maximum(qh, 1e-9) * self.sc
 
 
 class RetExpert:
-    def __init__(self, T: float = 0.1, pool_cap: int | None = None):
-        self.T = T
-        self.pool_cap = pool_cap
+    def __init__(self, c):
+        # Index complete rows once. Only the prefix strictly before t is queried.
+        self.rows = np.flatnonzero(np.isfinite(c.r).all(axis=1))
+        self.residuals = c.r[self.rows]
+        self.pool = c.states()[self.rows]
+        self.pool /= np.linalg.norm(self.pool, axis=-1, keepdims=True) + 1e-12
 
-    def predict(self, c: Cell, t: int):
-        Z = c.states()
-        a = 0 if self.pool_cap is None else max(0, t - int(self.pool_cap))
-        pool = c.r[a:t]
-        mask = np.isfinite(pool).all(axis=1)
-        kept, sp = pool[mask], Z[a:t][mask]
-        if len(kept) < 8:
+    def predict(self, c, t):
+        n = self.rows.searchsorted(t)
+        if n < 8:
             return None
-        w = similarity_weights(sp, Z[t], T=self.T)
-        ql, qh = rescp_interval(kept, w, B)
-        return ql, qh
+        w = similarity_weights(self.pool[:n], c.states()[t], T=0.1)
+        return rescp_interval(self.residuals[:n], w, B)
 
 
 def _leaf_tables(rf, Xtr, ytr):
@@ -324,7 +340,7 @@ def forest(c, w=10, pool=3000, refit=192, n_trees=50, min_leaf=20):
             cum = np.cumsum(np.nan_to_num(ww), axis=1)
             cum /= np.maximum(cum[:, -1:], 1e-12)
             # candidate levels for all beta
-            grid = B_GRID
+            grid = np.linspace(0, ALPHA, 11) if c.retrospective else B_GRID
             lev_lo = grid
             lev_hi = 1 - ALPHA + grid
             qlo = np.stack(
@@ -350,15 +366,28 @@ def forest(c, w=10, pool=3000, refit=192, n_trees=50, min_leaf=20):
     return lo, hi
 
 
-def candidates(y, yhat, valid, cfg):
-    c = Cell(y, yhat, valid, cfg)
-    models = [LinExpert("full"), GBMExpert("full"), RetExpert()]
+def _binning_rng(cfg):
+    # Reproduce the random stream after upstream reservoir initialization.
+    # Boosting subsamples large training panels to determine histogram bins.
+    from scipy import sparse
+
+    rng = np.random.RandomState(11111)
+    n = cfg["reservoir"]["hidden"]
+    sparse.rand(n, n, density=cfg["reservoir"]["density"], random_state=rng)
+    rng.binomial(1, 0.5, size=(n, 1))
+    return rng
+
+
+def candidates(y, yhat, valid, cfg, *, states=None, residuals=None):
+    """Build all four experts in chronological order, starting at cfg['start']."""
+    c = Cell(y, yhat, valid, cfg, states, residuals)
+    models = [LinExpert("full"), GBMExpert("full", _binning_rng(cfg)), RetExpert(c)]
     C = np.full((c.t1 - c.t0, c.N, 4), np.nan)
     H = np.full_like(C, np.nan)
     for i, t in enumerate(range(c.t0, c.t1)):
         if i % 48 == 0 or i % 128 == 0:
             sc = c.scale(t)
-            phi = np.stack([feats(c, s, sc) for s in range(t)])
+            phi = features(c, np.arange(t), sc)
             Y = np.nan_to_num(c.r[:t] / sc)
             for model, period in zip(models, (48, 128)):
                 if i % period == 0:
@@ -371,6 +400,6 @@ def candidates(y, yhat, valid, cfg):
                 H[i, :, j] = abs(h - l) / 2
     l, h = forest(c)
     C[:, :, 3] = (l + h) / 2
-    H[:, :, 3] = (h - l) / 2
+    H[:, :, 3] = (np.abs(h - l) if c.retrospective else h - l) / 2
     return C, H
 

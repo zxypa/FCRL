@@ -12,7 +12,14 @@
       "sr": 0.9,
       "in_scale": 0.7,
       "density": 0.2
-    }
+    },
+    "first": 12640,
+    "nodes": 50,
+    "delay": 0,
+    "retrospective": [
+      25560,
+      26040
+    ]
   },
   "E02": {
     "dataset": "solar",
@@ -27,7 +34,14 @@
       "sr": 1,
       "in_scale": 0.2,
       "density": 0.2
-    }
+    },
+    "first": 12628,
+    "nodes": 50,
+    "delay": 0,
+    "retrospective": [
+      25560,
+      26040
+    ]
   },
   "E03": {
     "dataset": "solar",
@@ -42,7 +56,14 @@
       "sr": 0.9,
       "in_scale": 0.4,
       "density": 0.2
-    }
+    },
+    "first": 12640,
+    "nodes": 50,
+    "delay": 0,
+    "retrospective": [
+      25560,
+      26040
+    ]
   },
   "E04": {
     "dataset": "beijing",
@@ -57,7 +78,14 @@
       "sr": 1.3,
       "in_scale": 0.25,
       "density": 0.2
-    }
+    },
+    "first": 16845,
+    "nodes": 12,
+    "delay": 0,
+    "retrospective": [
+      34320,
+      34800
+    ]
   },
   "E05": {
     "dataset": "beijing",
@@ -72,7 +100,14 @@
       "sr": 1.45,
       "in_scale": 0.75,
       "density": 0.2
-    }
+    },
+    "first": 16833,
+    "nodes": 12,
+    "delay": 0,
+    "retrospective": [
+      34320,
+      34800
+    ]
   },
   "E06": {
     "dataset": "beijing",
@@ -87,7 +122,14 @@
       "sr": 1.0,
       "in_scale": 0.25,
       "density": 0.2
-    }
+    },
+    "first": 16845,
+    "nodes": 12,
+    "delay": 0,
+    "retrospective": [
+      34320,
+      34800
+    ]
   },
   "E07": {
     "dataset": "exchange",
@@ -102,7 +144,14 @@
       "sr": 0.95,
       "in_scale": 0.5,
       "density": 0.2
-    }
+    },
+    "first": 3663,
+    "nodes": 8,
+    "delay": 7,
+    "retrospective": [
+      7040,
+      7280
+    ]
   },
   "E08": {
     "dataset": "exchange",
@@ -117,7 +166,14 @@
       "sr": 0.95,
       "in_scale": 0.5,
       "density": 0.2
-    }
+    },
+    "first": 3648,
+    "nodes": 8,
+    "delay": 7,
+    "retrospective": [
+      7040,
+      7280
+    ]
   },
   "E09": {
     "dataset": "exchange",
@@ -132,7 +188,14 @@
       "sr": 0.99,
       "in_scale": 0.5,
       "density": 0.2
-    }
+    },
+    "first": 3663,
+    "nodes": 8,
+    "delay": 7,
+    "retrospective": [
+      7040,
+      7280
+    ]
   },
   "E10": {
     "dataset": "elec",
@@ -147,7 +210,14 @@
       "sr": 0.95,
       "in_scale": 0.25,
       "density": 0.2
-    }
+    },
+    "first": 65949,
+    "nodes": 1,
+    "delay": 6,
+    "retrospective": [
+      136640,
+      137120
+    ]
   },
   "E11": {
     "dataset": "elec",
@@ -162,7 +232,14 @@
       "sr": 0.95,
       "in_scale": 0.25,
       "density": 0.2
-    }
+    },
+    "first": 65946,
+    "nodes": 1,
+    "delay": 6,
+    "retrospective": [
+      136640,
+      137120
+    ]
   },
   "E12": {
     "dataset": "elec",
@@ -177,6 +254,13 @@
       "sr": 0.99,
       "in_scale": 0.25,
       "density": 0.2
-    }
+    },
+    "first": 65949,
+    "nodes": 1,
+    "delay": 6,
+    "retrospective": [
+      136640,
+      137120
+    ]
   }
 }
