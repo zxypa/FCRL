@@ -1,7 +1,10 @@
 """Four sequential residual interval estimators for fixed point forecasts."""
 
+import logging
+
 import numpy as np
 
+logger = logging.getLogger(__name__)
 ALPHA = 0.1
 B = ALPHA / 2
 B_GRID = np.round(np.arange(0, ALPHA + 1e-9, 0.01), 3)
@@ -83,17 +86,19 @@ class Cell:
         if self.retrospective:
             # The archive stores the original residuals before float32 subtraction.
             self.r = np.asfortranarray(np.where(valid, residuals, np.nan))
-            self._states = np.concatenate([states[:1], states[:-1]], axis=0)
+            self._states = states
             return
         ref = y[: max(64, cfg["warm"])]
         z = np.nan_to_num(
             (y - np.nanmean(ref, axis=0)) / (np.nanstd(ref, axis=0) + 1e-9)
         )
         Z = reservoir_states(z, **cfg["reservoir"]).transpose(0, 2, 1)
-        self._states = np.concatenate([Z[:1], Z[:-1]], axis=0)
+        self._states = Z
 
-    def states(self):
-        return self._states
+    def states(self, rows):
+        # Each stored state includes its own residual. Both keys and queries
+        # must therefore lag by one retained row, except the first warm-up key.
+        return self._states[np.maximum(rows - 1, 0)]
 
     def scale(self, s: int) -> np.ndarray:
         pool = self.r[max(0, s - 512) : s]
@@ -248,14 +253,16 @@ class RetExpert:
         # Index complete rows once. Only the prefix strictly before t is queried.
         self.rows = np.flatnonzero(np.isfinite(c.r).all(axis=1))
         self.residuals = c.r[self.rows]
-        self.pool = c.states()[self.rows]
-        self.pool /= np.linalg.norm(self.pool, axis=-1, keepdims=True) + 1e-12
+        self.pool = c.states(self.rows)
+        for i in range(0, len(self.pool), 256):
+            block = self.pool[i:i + 256]
+            block /= np.linalg.norm(block, axis=-1, keepdims=True) + 1e-12
 
     def predict(self, c, t):
         n = self.rows.searchsorted(t)
         if n < 8:
             return None
-        w = similarity_weights(self.pool[:n], c.states()[t], T=0.1)
+        w = similarity_weights(self.pool[:n], c.states(t), T=0.1)
         return rescp_interval(self.residuals[:n], w, B)
 
 
@@ -288,6 +295,8 @@ def forest(c, w=10, pool=3000, refit=192, n_trees=50, min_leaf=20):
 
     for b0 in range(0, n, refit):
         b1 = min(n, b0 + refit)
+        if b0 % (4 * refit) == 0:
+            logger.info("  Quantile forest: step %d of %d", b0 + 1, n)
         t_ref = c.t0 + b0
         # training pairs (X_s, r_s), s from a rolling pool up to t_ref - 1
         s_lo = max(w + 1, t_ref - pool)
@@ -385,6 +394,8 @@ def candidates(y, yhat, valid, cfg, *, states=None, residuals=None):
     C = np.full((c.t1 - c.t0, c.N, 4), np.nan)
     H = np.full_like(C, np.nan)
     for i, t in enumerate(range(c.t0, c.t1)):
+        if i % 768 == 0:
+            logger.info("  Linear, boosting and retrieval: step %d of %d", i + 1, len(C))
         if i % 48 == 0 or i % 128 == 0:
             sc = c.scale(t)
             phi = features(c, np.arange(t), sc)

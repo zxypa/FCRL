@@ -1,0 +1,5 @@
+-r requirements.txt
+scikit-learn==1.6.0
+pandas==2.2.3
+tables==3.10.2
+torch==2.4.1

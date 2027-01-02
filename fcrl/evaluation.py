@@ -2,6 +2,13 @@
 
 import numpy as np
 
+from .core import PENALTY
+
+
+def winkler(lo, hi, truth):
+    """Per-pair score in original units, including both tail penalties."""
+    return hi - lo + PENALTY * (np.maximum(lo - truth, 0) + np.maximum(truth - hi, 0))
+
 
 def common_aci(pair, y, valid):
     """One fresh adaptive level per setting. All updates follow issuance."""
@@ -32,7 +39,25 @@ def metrics(pair, y, valid):
     if not len(truth) or not np.isfinite(lo + hi + truth).all() or (hi < lo - 1e-10).any():
         raise ValueError("Empty or invalid evaluation panel")
     width = hi - lo
-    loss = width + 20 * (np.maximum(lo - truth, 0) + np.maximum(truth - hi, 0))
+    loss = winkler(lo, hi, truth)
     hit = (lo <= truth) & (truth <= hi)
     return dict(n=len(truth), hits=int(hit.sum()), coverage=hit.mean(),
                 winkler=loss.mean(), width=width.mean())
+
+
+def paired_interval(fcrl, no_fb, y, valid):
+    """95% paired block bootstrap interval for the score reduction in percent."""
+    # Draw time blocks jointly for both methods and all nodes. Retain the tail.
+    starts = np.arange(0, len(y), 48)
+    n = len(starts)
+    draws = np.random.default_rng(42).integers(n, size=(2000, n))
+
+    def totals(pair):
+        losses = np.where(valid, winkler(*pair, y), 0.0)
+        blocks = np.add.reduceat(losses.sum(axis=1), starts)
+        return blocks[draws].sum(axis=1)
+
+    baseline = totals(no_fb)
+    if (baseline <= 0).any():
+        raise ValueError("Undefined score ratio for a bootstrap sample")
+    return np.percentile(100 * (1 - totals(fcrl) / baseline), [2.5, 97.5])

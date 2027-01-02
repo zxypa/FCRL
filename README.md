@@ -1,117 +1,136 @@
-# FCRL
+# Time Series Interval Prediction via Observation Feedback and Risk Minimization
 
-**Feedback-Guided Center and Scale Risk Learning for Time-Series Prediction Intervals**
+**Feedback-Guided Center and Scale Risk Learning (FCRL)** is a post-processing method for time series prediction intervals. This repository accompanies the submitted manuscript.
 
-FCRL builds 90% prediction intervals around fixed point forecasts. Four residual estimators supply candidate intervals. FCRL learns separate center and half-width weights by minimizing a regularized Winkler score. The previous observation relative to the median candidate center guides a signed shift. Its distance from the current median center and absolute errors at lags 1 and 24 inform the half-width.
+## Overview
 
-## Quick start
+When residual estimators share a point forecast, their intervals may all shift in the same direction. A convex average cannot move the center beyond the range of those candidates. FCRL uses the latest observation to correct the center. The size of this discrepancy and past errors guide the half-width. FCRL learns both adjustments jointly from completed forecasts.
 
-Use an activated Python 3.12 environment. Run these commands from the repository root.
+This code reproduces the full-test FCRL results and feedback ablations in Tables 1 and 2 and the shorter development and retrospective windows. Point forecasts stay fixed throughout.
+
+## Method
+
+For each target, the four candidate intervals give vectors of centers $C_t=(L_t+U_t)/2$ and half-widths $H_t=(U_t-L_t)/2$. Suppressing the node index, let $M_t$ denote the median of the four centers and $e_t=y_t-M_t$. At issuance, compute
+
+$$
+\Delta_t=y_{t-1}-M_t,\qquad
+G_t=(|e_{t-1}|, |\Delta_t|, |e_{t-24}|)^\top.
+$$
+
+The predicted interval is $[c_t-h_t,c_t+h_t]$, where
+
+$$
+c_t=C_t^\top a+d\Delta_t,\qquad h_t=H_t^\top b+G_t^\top g.
+$$
+
+Every 48 steps, [the solver](fcrl/core.py) pools valid, complete time–node pairs from the preceding 320 steps and minimizes
+
+$$
+\frac{1}{s}\operatorname{mean}\left[2h+20\max(0,|y-c|-h)\right]
++0.1\lVert\theta-\theta_0\rVert_2^2.
+$$
+
+Here $s$ is the mean candidate half-width in the fit window, floored at $10^{-10}$. The center weights $a$ lie on the simplex, $b,g$ are nonnegative and $-1\le d\le 1$. Both weight vectors start at $(1/3,1/3,1/3,0)$ with zero feedback coefficients. SLSQP starts from the previous parameters and retains them on failure. The forest enters the median immediately. Its initial weight is zero.
+
+**Timing.** Each step is a new one-step interval. Lag 1 means the previous retained row, possibly earlier than the preceding clock tick. Missing feedback terms are zero. A label enters history only after its own interval is issued. The feedback features change at every step even when the weights are fixed. Incomplete candidates trigger the retrieval interval and are excluded from fitting.
+
+## Installation and quick start
+
+Use a fresh **Python 3.12** environment. From the repository root, run
 
 ```sh
 python -m pip install -r requirements.txt
 python run.py
 ```
 
-The second command runs a deterministic example using synthetic candidate intervals. It needs no external files. Expect 432 valid pairs, two refits and Winkler scores of about 1.016375 (Native) and 1.030046 (Common ACI). The benchmark uses CPU execution. PyTorch is needed only when rebuilding the retrospective reservoir states.
+This deterministic synthetic example uses only NumPy and SciPy. It prints an interval and scores 432 pairs with two refits. Expect coverage **89.12%**, mean width **0.804229** and Winkler score **1.016375**. Run `python -m unittest discover -s tests` for the timing, optimization and scoring checks.
 
-## Reproduce the benchmark
+## Data preparation
 
-Use a trusted local copy of [ResCP](https://github.com/RobertoNeglia/reservoir-conformal-prediction). The commands below assume the following layout. Change the two input paths to match your machine.
-
-```text
-parent/
-  FCRL/                               # this repository
-  reservoir-conformal-prediction/
-    data/{solar,air_quality,elec_rome}/
-    reservoir_conformal_prediction/
-      logs/base/                      # archived point runs
-      src/torch_reservoir_computing/reservoir.py
-  exchange_rate.txt.gz
-```
-
-- **Solar, Beijing and Elec** use ResCP's station CSVs and Rome load archive. Solar uses hourly DHI, Beijing uses hourly PM10 and Elec uses ten-minute ACEA load.
-- **Exchange** uses the [eight-series daily file from the TSL benchmark](https://github.com/TorchSpatiotemporal/multivariate-time-series-data/blob/master/exchange_rate/exchange_rate.txt.gz?raw=true). Keep the file compressed and preserve the column order.
-- **Point forecasts** come from the runs in [settings.json](fcrl/settings.json). Each run needs its original `indices.npz` and `residuals.h5`. The configuration fixes the corresponding run, delay and reservoir parameters. Retrospective reconstruction loads the reservoir class directly from the local ResCP source. No upstream code edits, point training or checkpoint loading are required. If the exact archives are unavailable, request them from the authors.
+Install the benchmark dependencies and run Exchange with GRU on the full test set.
 
 ```sh
-python run.py DE05 --repo ../reservoir-conformal-prediction
-python run.py all --repo ../reservoir-conformal-prediction --exchange ../exchange_rate.txt.gz --out outputs
-python run.py all --panels outputs
+python -m pip install -r requirements-benchmark.txt
+python download.py --dataset exchange
+python run.py --dataset exchange --model GRU --repo data/rescp --exchange data/exchange_rate.txt.gz --out outputs/exchange
 ```
 
-The first command reconstructs Beijing ARIMA. The second rebuilds four experts in all 24 settings. This is the expensive step. The third refits FCRL and recalculates both evaluations from saved candidates. Replace `all` with any table ID to run one setting. Use a fresh output directory for new results. The runner refuses to replace an existing output file.
+[download.py](download.py) downloads the selected files directly from [ResCP](https://github.com/RobertoNeglia/reservoir-conformal-prediction/tree/1d8e560b77890ee1fc7acad591d33b7b3e4b694f) and the [multivariate time series archive](https://github.com/TorchSpatiotemporal/multivariate-time-series-data/blob/7f402f185cc2435b5e66aed13a3b560ed142e023/exchange_rate/exchange_rate.txt.gz). It verifies [SHA-256 checksums](fcrl/sources.sha256) and reuses matching files. Omit `--dataset` to fetch all four datasets. Data and upstream source code stay local.
 
-### Inputs and timing
+You can also supply a trusted checkout of the linked ResCP revision via `--repo`. The code reads the following files relative to that directory.
 
-**D** denotes the 12 development windows. **N** denotes 12 retrospective windows from the same source–forecaster pairs, each with 3,200 preceding steps for the experts. For example, E05 in the configuration supplies DE05 and NE05. Indices are zero-based, with an exclusive stop. The development scoring window begins at `first + start`. The retrospective bounds are in `retrospective`. The `delay` field sets the archive index offset. The observation cutoff of a fitted point predictor can differ from this offset.
+- `data/solar/*.csv`, `data/air_quality/PRSA*.csv` and `data/elec_rome/Elec_Rome.npz` supply hourly DHI, hourly PM10 and ten-minute Rome electricity load. Pass the compressed eight-series daily Exchange file separately with `--exchange`.
+- `reservoir_conformal_prediction/logs/base/` contains the point runs listed in [settings.json](fcrl/settings.json). Each needs its original `indices.npz` and `residuals.h5`. The loader checks these files and aligns nodes and timestamps.
+- `reservoir_conformal_prediction/src/torch_reservoir_computing/reservoir.py` supplies the encoder for full and retrospective runs. The code rebuilds reservoir states from residuals. It requires no model checkpoints.
 
-[Data preparation](fcrl/data.py) matches node names, timestamps and source indices. It recovers the archived forecast once as target minus the original, unclipped residual. Within the development history, the first `warm` rows initialize the estimators with residuals. Beijing development uses the intersection of the source mask and the observed PM10 mask. Forward-filled levels can supply lag features. DE05 excludes 103 imputed targets, leaving 7,097 scored pairs. NE05 follows the retrospective benchmark mask, which retains 18 filled values.
+## Reproducing the experiments
 
-For target time *t*, the archived GRU and Transformer use observations through *t*−1 on Solar and Beijing, *t*−8 on Exchange and *t*−7 on Elec. The usual cutoffs inferred for ARIMA are *t*−1, *t*−1, *t*−8 and *t*−14, respectively. The interval estimators use the supplied forecast and observations through *t*−1. The label at *t* becomes available after issuance. Each step is a new one-step prediction. The windows evaluate fixed archived forecasts and do not establish independence from upstream model selection.
+To run all 12 full tests and ablations, fetch the remaining data and run
 
-### Candidate panels and evaluation
+```sh
+python download.py
+python run.py all --repo data/rescp --exchange data/exchange_rate.txt.gz --ablation --out outputs/full
+```
 
-Each `--out` file is named after its setting. To supply your own aligned panel, provide these arrays in a NumPy NPZ file. Include only the scored rows in chronological order.
+The runner processes settings sequentially on CPU. Allow several hours for all four [candidate estimators](fcrl/estimators.py). Linear quantile regression and quantile boosting refit every 48 and 128 steps. Reservoir retrieval queries a growing pool of complete past rows at every step. The quantile forest uses ten residual lags and 50 trees and refits every 192 steps.
 
-| Key | Shape | Contents |
+IDs follow the order GRU, ARIMA, Transformer within Solar (01–03), Beijing (04–06), Exchange (07–09) and Elec (10–12). Select one ID or filter by `--dataset`, `--model` or both.
+
+| Protocol | IDs | Scoring window |
 |---|---|---|
-| `idx` | (T,) | Absolute target indices for this setting |
-| `y`, `valid` | (T, N) | Targets in original units and a Boolean scoring mask |
-| `C`, `H` | (T, N, 4) | Centers and nonnegative half-widths in linear quantile, quantile boosting, reservoir retrieval and quantile forest order |
+| `full` (default) | FT01–FT12 | Filtered ResCP sampling grid in the nominal final 20%. Up to 3,200 preceding calibration rows initialize the candidates. |
+| `development` | DE01–DE12 | Earlier 400–1,000-step windows used to choose the shared hyperparameters. A residual-only prefix initializes the estimators. |
+| `retrospective` | NE01–NE12 | Short windows inside the test period. Each uses 3,200 preceding steps and scores 240 steps on Exchange or 480 elsewhere. |
 
-The runner also saves `native` and `aci`, each shaped (2, T, N), lower endpoint first. Panel replay ignores these saved endpoints. In Python, `from fcrl import predict` exposes `(lo, hi), log = predict(C, H, y, valid)`.
+For example, run the two Beijing ARIMA windows or repeat the Exchange ablation from saved candidates.
 
-**Native** uses the [frozen fit](fcrl/core.py). Both weight vectors start at (1/3, 1/3, 1/3, 0) with zero feedback coefficients. Every 48 steps FCRL refits on up to 320 completed steps pooled across nodes, with ridge coefficient 0.1. A failed fit retains the last parameters. Incomplete candidates fall back to retrieval.
+```sh
+python run.py DE05 --repo data/rescp --out outputs/dev
+python run.py NE05 --repo data/rescp --out outputs/retro
+python run.py FT07 --panels outputs/exchange --ablation --out outputs/ablation
+```
 
-**Common ACI** keeps the center fixed and rescales the native half-width. [The controller](fcrl/evaluation.py) starts at 0.1. It scores all of the first 48 steps at the original width and updates the level after every step with valid observations. Thereafter it uses up to 320 past steps of valid absolute errors divided by native half-widths above 1e−12. Among *n* ratios, the rank is ceil((*n* + 1)(1 − α)), clipped to [1, *n*]. An empty pool leaves the width unchanged. The update adds 0.01 times (0.1 − valid-node miss fraction) and clips α to [0.001, 0.999].
+Use `all --protocol development` or `all --protocol retrospective` with the same input options as the complete benchmark for each set of 12. All three protocols start fusion at the first scored row and include the first 48 steps. Each window has its own history. The shorter runs cannot be recovered by slicing full-test predictions.
 
-## Main results
+### Alignment and masks
 
-W is mean width plus 20 times the mean distance outside the interval. Coverage counts both endpoints. Width is the mean full interval length. Each row averages over valid time–node pairs. Values use **original units**. Multiply Exchange W by 1,000 for comparison with Table 1A. Small numerical differences can arise across numerical libraries.
+[Data preparation](fcrl/data.py) recovers the fixed point forecast once as the target minus the archived, unclipped residual. The full test retains an archive test index $i$ when both $i$ and $i+1+\mathrm{delay}$ have residuals. It scores $i$ and preserves gaps. The encoder uses calibration training statistics only. Feedback lags and refit periods count retained rows. Point input cutoffs and ARIMA repair lags use absolute source indices.
 
-### Development windows
+- The nominal neural point input cutoffs for Solar, Beijing, Exchange and Elec are $t-1,t-1,t-8,t-7$. The regular ARIMA cutoffs inferred from the archive are $t-1,t-1,t-8,t-14$. Interval issuance can use later observations through $t-1$. The archives do not establish independence from upstream model selection.
+- Full-test scoring intersects the archive mask with observed targets and finite residuals. Beijing uses forward-filled levels for lag features and no whole-sample clipping. FT05 excludes 1,324 imputed targets. DE05 excludes 103. NE05 keeps 18 filled targets under its historical mask. Empty rows retain their place in the clock.
+- Two archived ARIMA runs have anomalous initial forecasts. In both the calibration and point-test batches, FT08 replaces the first eight forecasts with $y_{t-8}$ and FT11 replaces the first seven with $y_{t-14}$. Residuals are recomputed before encoding. These repairs are specific to the full test. The short runs retain their original histories.
 
-| ID | Dataset | Model | Pairs | Native W | Cov. | Width | ACI W | Cov. | Width |
-|---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| DE01 | Solar | GRU | 30,000 | 59.508364 | 92.02% | 35.948035 | 60.311716 | 89.92% | 32.929057 |
-| DE02 | Solar | ARIMA | 30,000 | 86.409160 | 93.92% | 69.569285 | 87.621719 | 90.04% | 65.334620 |
-| DE03 | Solar | Transformer | 20,000 | 122.538160 | 88.89% | 71.110784 | 125.868258 | 90.28% | 80.509037 |
-| DE04 | Beijing | GRU | 7,118 | 103.180713 | 91.28% | 69.142294 | 102.639255 | 90.69% | 68.272231 |
-| DE05 | Beijing | ARIMA | 7,097 | 59.220827 | 89.53% | 39.735009 | 59.260856 | 89.70% | 40.978626 |
-| DE06 | Beijing | Transformer | 4,767 | 102.815912 | 89.53% | 54.622536 | 102.090853 | 89.43% | 59.065170 |
-| DE07 | Exchange | GRU | 4,448 | 0.030994 | 93.32% | 0.023839 | 0.030380 | 89.52% | 0.022895 |
-| DE08 | Exchange | ARIMA | 4,448 | 0.029198 | 93.17% | 0.022720 | 0.028913 | 90.33% | 0.020581 |
-| DE09 | Exchange | Transformer | 4,448 | 0.033587 | 91.68% | 0.024376 | 0.034392 | 89.16% | 0.026735 |
-| DE10 | Elec | GRU | 1,000 | 7.314256 | 88.70% | 4.866812 | 7.395651 | 90.10% | 5.170644 |
-| DE11 | Elec | ARIMA | 1,000 | 7.121929 | 89.50% | 5.070578 | 7.113219 | 90.40% | 5.187228 |
-| DE12 | Elec | Transformer | 1,000 | 6.824367 | 90.30% | 5.048795 | 6.898825 | 90.10% | 4.997722 |
+### Ablations and outputs
 
-115,326 valid pairs. Equal-weight mean coverage across settings is 90.99% for Native and 89.97% for Common ACI.
+`--ablation` fits **No-FB** (neither correction), **Signed** (center only), **Magnitude** (half-width only), **Anchor-G** (previous level as a fifth convex center with the same magnitude features) and **FCRL** on identical candidates and masks. The 95% interval for score reduction against No-FB uses 2,000 paired bootstrap samples of 48-step blocks, including the final partial block, with all nodes together and seed 42.
 
-### Retrospective windows
+The paper reports the native intervals. `--aci` additionally evaluates [adaptive conformal calibration](fcrl/evaluation.py) as a separate output. Use a fresh `--out` directory for each command.
 
-| ID | Dataset | Model | Pairs | Native W | Cov. | Width | ACI W | Cov. | Width |
-|---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| NE01 | Solar | GRU | 24,000 | 48.819395 | 91.68% | 28.545137 | 49.219271 | 90.01% | 26.916489 |
-| NE02 | Solar | ARIMA | 24,000 | 64.440808 | 91.54% | 46.818661 | 65.015066 | 89.78% | 46.066192 |
-| NE03 | Solar | Transformer | 24,000 | 41.876294 | 90.36% | 28.658218 | 42.325389 | 89.89% | 29.218289 |
-| NE04 | Beijing | GRU | 5,742 | 100.561944 | 90.67% | 61.366894 | 100.675068 | 90.02% | 60.285528 |
-| NE05 | Beijing | ARIMA | 5,760 | 99.619271 | 91.15% | 61.838305 | 99.826542 | 89.93% | 59.022367 |
-| NE06 | Beijing | Transformer | 5,742 | 99.167181 | 90.40% | 59.469739 | 99.480808 | 90.25% | 60.069318 |
-| NE07 | Exchange | GRU | 1,920 | 0.018217 | 91.61% | 0.013963 | 0.018341 | 89.11% | 0.013523 |
-| NE08 | Exchange | ARIMA | 1,920 | 0.017786 | 91.15% | 0.013736 | 0.018076 | 88.85% | 0.012852 |
-| NE09 | Exchange | Transformer | 1,920 | 0.022637 | 89.01% | 0.014793 | 0.023139 | 90.21% | 0.015979 |
-| NE10 | Elec | GRU | 480 | 6.384613 | 87.08% | 4.559256 | 6.485870 | 90.62% | 5.572728 |
-| NE11 | Elec | ARIMA | 480 | 6.694080 | 90.42% | 5.244308 | 6.827335 | 90.21% | 5.569606 |
-| NE12 | Elec | Transformer | 480 | 6.419426 | 88.12% | 5.009233 | 6.426256 | 90.62% | 5.507584 |
+- `metrics.csv` contains per-setting valid counts, hits, coverage, mean width and mean Winkler score. The native FCRL ablation row also records reductions and confidence bounds in percent.
+- Each `<ID>.npz` contains absolute indices `idx` of shape (T,), targets `y` and Boolean mask `valid` of shape (T, N), and `C`, `H` of shape (T, N, 4) in linear, boosting, retrieval, forest order. The `native` endpoints have shape (2, T, N), lower first. Additional keys hold the selected comparisons.
+- `--panels` reads only `idx`, `y`, `valid`, `C` and `H` and refits the model. It checks dimensions, mask type and indices. The caller is responsible for panel provenance. For other time series, call `from fcrl import predict` and then `(lo, hi), log = predict(C, H, y, valid)`.
 
-96,444 valid pairs. Equal-weight mean coverage across settings is 90.27% for Native and 89.96% for Common ACI.
+## Reference results
 
-## References and licensing
+At 90% nominal coverage, the 12 full tests contain **1,152,026** valid time–node pairs. Coverage includes both endpoints. Width is the full interval length. The Winkler score adds 20 times the distance outside the interval to its width. Each setting averages over valid pairs in original units. CSV coverage is a fraction. Table 1 reports $100(\mathrm{coverage}-0.90)$ in percentage points. Multiply Exchange widths and scores by 1,000 for the manuscript tables.
 
-- Neglia, Cini, Bronstein and Bianchi. [ResCP: Reservoir Conformal Prediction for Time Series Forecasting](https://arxiv.org/abs/2510.05060), ICLR 2026. The external ResCP code is MIT-licensed, © 2025 Roberto Neglia.
-- Xu and Xie. [Sequential Predictive Conformal Inference for Time Series](https://github.com/hamrel-cxu/SPCI-code), ICML 2023. The quantile forest here uses the paper's benchmark settings.
+| Full test | Pairs | Coverage | Width | Winkler |
+|---|---:|---:|---:|---:|
+| Solar · GRU | 261,600 | 92.74% | 59.96662 | 95.62513 |
+| Beijing · GRU | 82,493 | 90.37% | 62.63124 | 98.09433 |
+| Exchange · GRU | 11,784 | 90.21% | 0.011970 | 0.018087 |
+| Elec · GRU | 27,461 | 89.23% | 4.53090 | 7.65548 |
+
+[Reference results](results/reference_results.csv) give the native manuscript runs and historical short-window FCRL results. Averaging the 12 full tests equally gives **90.24% coverage**. Relative to No-FB, mean score and width decrease by **13.10%** and **13.72%**. Each reduction is computed as $100(1-m_{\mathrm{FCRL}}/m_{\mathrm{reference}})$ per setting before averaging. Numerical libraries can affect solver trajectories.
+
+The [seven published sets of scores](results/published_winkler.csv) come from [Neglia et al., Table 1](https://arxiv.org/html/2510.05060v3#S3.T1), with RNN labeled GRU and ACEA labeled Elec. FCRL has the lowest score in **9 of 12** comparisons and averages **23.68%** below the reported ResCP scores. These are descriptive comparisons to rounded literature means. We did not rerun the published baselines. Histories and scoring grids can differ. Three Beijing runs and two ARIMA runs on other datasets also differ in input or mask handling.
+
+The delay intervention, training-history comparisons and external datasets in Tables 3–5 use separate experiments outside this release.
+
+## Acknowledgments
+
+- Neglia, Cini, Bronstein and Bianchi. [ResCP: Reservoir Conformal Prediction for Time Series Forecasting](https://arxiv.org/abs/2510.05060v3). The external reservoir implementation is [MIT-licensed](https://github.com/RobertoNeglia/reservoir-conformal-prediction/blob/1d8e560b77890ee1fc7acad591d33b7b3e4b694f/LICENSE), © 2025 Roberto Neglia.
+- Xu and Xie. [Sequential Predictive Conformal Inference for Time Series](https://github.com/hamrel-cxu/SPCI-code), ICML 2023. The quantile forest follows the benchmark settings.
 - Gibbs and Candès. Adaptive Conformal Inference Under Distribution Shift, NeurIPS 2021.
 
-Please cite the FCRL paper above when reporting these results. Data, forecast archives and third-party software remain subject to their respective terms. This repository does not redistribute them. The authors have not specified a separate reuse license for FCRL.
+Data, prediction archives and third-party code remain subject to their respective terms. This repository does not redistribute them. No separate reuse license has been specified for FCRL.

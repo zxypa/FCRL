@@ -1,62 +1,52 @@
-"""Encode the retrospective windows using the external ResCP reservoir."""
-from pathlib import Path
+"""Forward-only residual encoding for the full and retrospective protocols."""
+
 from runpy import run_path
 
 import numpy as np
 
 
-def retrospective_states(repo, cfg, indices, residuals, first, stop):
-    """Return unshifted states on [first, stop); the expert applies the lag.
+def encode(repo, cfg, calibration, residuals, rows, first_score):
+    """Normalize on the calibration training split, then retain unlagged states.
 
-    Use the full unmasked input residual series, with NaN at absent indices.
-    The calibration split determines the normalization and the start of the
-    recurrence. Only the final window and its expert history are retained.
+    The recurrence advances over the original timeline, including gaps. The
+    retrieval estimator applies its lag on the retained timeline afterwards.
     """
     import torch
 
-    offset = 1 + cfg["delay"]
-    cal = indices["calib_indices"]
-    keep = np.isin(cal, indices["valid_input_indices"])
-    keep &= np.isin(cal + offset, indices["valid_target_indices"])
-    keep &= ~np.isin(cal, indices["test_indices"])
-    cal = cal[keep]
-    # Exclude the last 10% for validation and one sample for the window offset.
-    train = cal[: -(len(cal) // 10 + 1)]
-    if not len(train) or not train[0] <= first < stop <= len(residuals):
+    torch.set_num_threads(1)
+    shift = 1 + cfg["delay"]
+    # Reserve the last 10% for validation and one sample for the window offset.
+    train = calibration[: -(len(calibration) // 10 + 1)]
+    if not len(train) or train[0] > rows[0] or rows[-1] >= len(residuals):
         raise ValueError("Incompatible calibration indices or window")
-    fit = np.union1d(train, train + offset)
-    if fit[-1] >= cfg["retrospective"][0]:
+    fit = np.union1d(train, train + shift)
+    if fit[-1] >= first_score:
         raise ValueError("Calibration overlaps the scoring window")
-    r = np.asarray(residuals, dtype=np.float32)
-    ref = r[fit]
+    ref = residuals[fit]
     mean, std = ref.mean(), ref.std()
     if not np.isfinite(mean + std) or std <= 0:
         raise ValueError("Invalid residuals in the calibration split")
-    origin = int(train[0])
-    x = (r[origin:stop] - mean) / (std + np.float32(5e-8))
-    x = torch.from_numpy(np.nan_to_num(x)).T.unsqueeze(-1)
 
-    # Use just the encoder from a trusted local ResCP checkout.
-    source = Path(repo) / "reservoir_conformal_prediction/src/torch_reservoir_computing/reservoir.py"
+    source = repo / "reservoir_conformal_prediction/src/torch_reservoir_computing/reservoir.py"
     Reservoir = run_path(str(source))["Reservoir"]
     p = cfg["reservoir"]
     encoder = Reservoir(
         n_internal_units=p["hidden"], spectral_radius=p["sr"], leak=p["leak"],
         connectivity=p["density"], input_scaling=p["in_scale"], seed=11111,
     )
-    # Carry the unnormalized state across chunks, including the calibration
-    # history before first. Retain only the states required for retrieval.
-    out = torch.empty((stop - first, r.shape[1], p["hidden"]), dtype=torch.float32)
+    out = np.empty((len(rows), residuals.shape[1], p["hidden"]), dtype=np.float32)
     previous = None
-    for i in range(origin, stop, 1024):
-        j = min(i + 1024, stop)
-        states = encoder.get_states(
-            x[:, i - origin : j - origin], bidir=False, initial_state=previous
-        )
+    stop = int(rows[-1]) + 1
+    for i in range(int(train[0]), stop, 512):
+        j = min(i + 512, stop)
+        x = (residuals[i:j] - mean) / (std + np.float32(5e-8))
+        x = torch.from_numpy(np.nan_to_num(x)).T.unsqueeze(-1)
+        states = encoder.get_states(x, bidir=False, initial_state=previous)
         previous = states[:, -1].contiguous()
-        if j > first:
-            a = max(i, first)
-            out[a - first : j - first] = states[:, a - i :].transpose(0, 1)
-    norm = torch.linalg.norm(out, dim=-1, keepdim=True)
-    out /= torch.where(torch.isclose(norm, torch.zeros_like(norm)), 1.0, norm)
-    return out.numpy()
+        a, b = rows.searchsorted([i, j])
+        if b > a:
+            selected = states.transpose(0, 1)[torch.as_tensor(rows[a:b] - i)].contiguous()
+            norm = torch.linalg.norm(selected, dim=-1, keepdim=True)
+            selected /= torch.where(torch.isclose(norm, torch.zeros_like(norm)), 1.0, norm)
+            out[a:b] = selected.numpy()
+    return out
